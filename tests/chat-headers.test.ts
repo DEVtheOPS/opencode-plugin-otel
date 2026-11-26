@@ -68,13 +68,17 @@ describe("handleModelRequest", () => {
     expect(headers["traceparent"]).toBeDefined()
   })
 
-  test("does not propagate a primary step into an auxiliary model request", async () => {
+  test("injects the session context rather than the primary step into an auxiliary model request", async () => {
     const { ctx } = makeCtx()
     ctx.tracePropagationProviders.add("*")
     ctx.tracing.activeLlm.set("ses_1", { agent: "build", modelID: "m", providerID: "vllm", spanContext: SPAN_CONTEXT })
     const headers: Record<string, string> = {}
     await handleModelRequest({ sessionID: "ses_1", agent: "build", model: { providerID: "vllm", id: "m" }, kind: "title", headers }, ctx)
-    expect(headers["traceparent"]).toBeUndefined()
+    expect(headers["traceparent"]).toBeDefined()
+    expect(headers["traceparent"]).not.toContain(SPAN_CONTEXT.spanId)
+    const runContext = ctx.tracing.runSpanContexts.get("ses_1")
+    expect(runContext).toBeDefined()
+    expect(headers["traceparent"]).toContain(runContext!.spanId)
   })
 
   test("injects the matching context into a WebSocket handshake", async () => {

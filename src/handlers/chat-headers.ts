@@ -88,7 +88,13 @@ export async function handleModelRequest(event: ModelRequestEvent, ctx: HandlerC
         const parentID = ctx.tracing.sessionIdentity.get(event.sessionID)?.parentID
         const parentContext = parentID ? ctx.tracing.runSpanContexts.get(parentID) : undefined
         const fallback = parentContext ?? ctx.tracing.runSpanContexts.get(event.sessionID)
-        if (fallback) injectTraceContext(fallback, event.headers)
+        if (fallback) {
+          injectTraceContext(fallback, event.headers)
+        } else {
+          ensureRunSpan(event.sessionID, Date.now(), ctx)
+          const runContext = ctx.tracing.runSpanContexts.get(event.sessionID)
+          if (runContext) injectTraceContext(runContext, event.headers)
+        }
       }
     }
     return
