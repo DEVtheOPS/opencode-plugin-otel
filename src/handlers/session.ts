@@ -1,5 +1,5 @@
 import { SeverityNumber } from "@opentelemetry/api-logs"
-import { SpanStatusCode } from "@opentelemetry/api"
+import { SpanStatusCode, trace } from "@opentelemetry/api"
 import {
   AGENT_NAME,
   INPUT_MIME_TYPE,
@@ -182,6 +182,7 @@ export function ensureRunSpan(sessionID: string, at: number, ctx: HandlerContext
   if (!isTraceEnabled("session", ctx)) return
   const identity = ctx.tracing.sessionIdentity.get(sessionID)
   if (identity?.agentType === "subagent") return
+  const dispatch = ctx.tracing.subagentParents.get(sessionID)
   const startMs = ctx.tracing.activePrompts.get(sessionID)?.startMs
     ?? ctx.tracing.pendingPrompts.get(sessionID)?.[0]?.startMs
     ?? at
@@ -193,12 +194,12 @@ export function ensureRunSpan(sessionID: string, at: number, ctx: HandlerContext
         [OPENINFERENCE_SPAN_KIND]: OpenInferenceSpanKind.AGENT,
         [SESSION_ID]: sessionID,
         [AGENT_NAME]: identity?.agent ?? "unknown",
-        "agent.type": identity?.agentType ?? "primary",
-        "session.is_subagent": false,
+        "agent.type": dispatch ? "subagent" : identity?.agentType ?? "primary",
+        "session.is_subagent": dispatch !== undefined,
         ...ctx.commonAttrs,
       },
     },
-    ctx.rootContext(),
+    dispatch ? trace.setSpanContext(ctx.rootContext(), dispatch.spanContext) : ctx.rootContext(),
   )
   setBoundedMap(ctx.tracing.runSpans, sessionID, span)
   setBoundedMap(ctx.tracing.runSpanContexts, sessionID, span.spanContext())
