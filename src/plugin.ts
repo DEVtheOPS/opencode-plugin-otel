@@ -129,7 +129,7 @@ export async function setup(ctx: OpenCodeContext): Promise<() => Promise<void>> 
     await ctx.session.hook("context", async (event) => {
       const eventCtx = await scoped(event.sessionID)
       if (config.captureModelContext) captureModelContext(event, eventCtx)
-      if (config.captureContent) captureSessionInput(event, eventCtx)
+      if (config.captureContent) await captureSessionInput(event, eventCtx)
     })
   }
 

@@ -1,7 +1,7 @@
 import { describe, test, expect } from "bun:test"
 import { captureModelContext, captureSessionInput, handleModelRequest } from "../src/handlers/chat-headers.ts"
 import { handleStepStarted } from "../src/handlers/step.ts"
-import { handleExecutionStarted, handleSessionCreated } from "../src/handlers/session.ts"
+import { finalizeSession, handleExecutionEnded, handleExecutionStarted, handleSessionCreated } from "../src/handlers/session.ts"
 import { makeCtx, evt } from "./helpers.ts"
 
 const SPAN_CONTEXT = {
@@ -106,10 +106,10 @@ describe("captureModelContext", () => {
 })
 
 describe("captureSessionInput", () => {
-  test("seeds the run input when the model context arrives before execution start", () => {
+  test("seeds the run input when the model context arrives before execution start", async () => {
     const { ctx, tracer } = makeCtx()
     ctx.captureContent = true
-    captureSessionInput({
+    await captureSessionInput({
       sessionID: "ses_1", agent: "build", model: { providerID: "vllm", id: "m" }, system: [],
       messages: [{ role: "user", content: [{ type: "text", text: "current prompt" }] }],
     }, ctx)
@@ -118,12 +118,12 @@ describe("captureSessionInput", () => {
     expect(tracer.spans[0]!.attributes["input.value"]).toBe("current prompt")
   })
 
-  test("recovers the latest model-visible user message when no inbox prompt was observed", () => {
+  test("recovers the latest model-visible user message when no inbox prompt was observed", async () => {
     const { ctx, tracer } = makeCtx()
     ctx.captureContent = true
     handleSessionCreated(evt("session.created", { sessionID: "ses_1" }), ctx)
     handleExecutionStarted(evt("session.execution.started", { sessionID: "ses_1" }), ctx)
-    captureSessionInput({
+    await captureSessionInput({
       sessionID: "ses_1", agent: "build", model: { providerID: "vllm", id: "m" }, system: [],
       messages: [
         { role: "user", content: [{ type: "text", text: "prior prompt" }] },
@@ -137,15 +137,61 @@ describe("captureSessionInput", () => {
     expect(ctx.tracing.activePrompts.get("ses_1")?.text).toBe("current prompt")
   })
 
-  test("keeps an enqueued next prompt from replacing the active run input", () => {
+  test("keeps an enqueued next prompt from replacing the active run input", async () => {
     const { ctx } = makeCtx()
     ctx.captureContent = true
     ctx.tracing.activePrompts.set("ses_1", { text: "active prompt", startMs: 1 })
     ctx.tracing.pendingPrompts.set("ses_1", [{ text: "next prompt", startMs: 2 }])
-    captureSessionInput({
+    await captureSessionInput({
       sessionID: "ses_1", agent: "build", model: { providerID: "vllm", id: "m" }, system: [],
       messages: [{ role: "user", content: [{ type: "text", text: "active prompt" }] }],
     }, ctx)
     expect(ctx.tracing.activePrompts.get("ses_1")?.text).toBe("active prompt")
+  })
+
+  test("recovers the active run input when only the next prompt is queued", async () => {
+    const { ctx, tracer } = makeCtx()
+    ctx.captureContent = true
+    handleExecutionStarted(evt("session.execution.started", { sessionID: "ses_1" }), ctx)
+    ctx.tracing.pendingPrompts.set("ses_1", [{ text: "next prompt", startMs: 2 }])
+    await captureSessionInput({
+      sessionID: "ses_1", agent: "build", model: { providerID: "vllm", id: "m" }, system: [],
+      messages: [{ role: "user", content: [{ type: "text", text: "current prompt" }] }],
+    }, ctx)
+    expect(tracer.spans[0]!.attributes["input.value"]).toBe("current prompt")
+    expect(ctx.tracing.pendingPrompts.get("ses_1")?.[0]?.text).toBe("next prompt")
+  })
+
+  test("keeps the observed prompt of the active run", async () => {
+    const { ctx, tracer } = makeCtx()
+    ctx.captureContent = true
+    ctx.tracing.pendingPrompts.set("ses_1", [{ text: "first\nsteering", startMs: 1 }])
+    handleExecutionStarted(evt("session.execution.started", { sessionID: "ses_1" }), ctx)
+    await captureSessionInput({
+      sessionID: "ses_1", agent: "build", model: { providerID: "vllm", id: "m" }, system: [],
+      messages: [{ role: "user", content: [{ type: "text", text: "steering" }] }],
+    }, ctx)
+    expect(tracer.spans[0]!.attributes["input.value"]).toBe("first\nsteering")
+  })
+
+  test("waits for queued events so the previous run keeps its input", async () => {
+    const { ctx, tracer } = makeCtx()
+    ctx.captureContent = true
+    const model = { providerID: "vllm", id: "m" }
+    handleExecutionStarted(evt("session.execution.started", { sessionID: "ses_1" }), ctx)
+    let release!: () => void
+    ctx.tracing.eventQueue = new Promise<void>((resolve) => { release = resolve }).then(() => {
+      handleExecutionEnded(evt("session.execution.succeeded", { sessionID: "ses_1" }), ctx, { type: "succeeded" })
+      finalizeSession("ses_1", ctx)
+      handleExecutionStarted(evt("session.execution.started", { sessionID: "ses_1" }), ctx)
+    })
+    const capture = captureSessionInput({
+      sessionID: "ses_1", agent: "build", model, system: [],
+      messages: [{ role: "user", content: [{ type: "text", text: "turn B" }] }],
+    }, ctx)
+    release()
+    await capture
+    expect(tracer.spans[0]!.attributes["input.value"]).toBeUndefined()
+    expect(tracer.spans[1]!.attributes["input.value"]).toBe("turn B")
   })
 })

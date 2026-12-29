@@ -39,19 +39,19 @@ function userMessageText(parts: readonly unknown[]): string {
 }
 
 /** Recovers the current user message from model context when no inbox prompt was observed. */
-export function captureSessionInput(event: ModelVisibleContextEvent, ctx: HandlerContext): void {
+export async function captureSessionInput(event: ModelVisibleContextEvent, ctx: HandlerContext): Promise<void> {
   if (!ctx.captureContent) return
   const latestUser = event.messages.findLast((message) => message.role === "user")
   if (!latestUser) return
 
   const prompt = truncateContentTail(userMessageText(latestUser.content))
   if (!prompt) return
-  const queued = ctx.tracing.pendingPrompts.get(event.sessionID)?.[0]
-  const active = ctx.tracing.activePrompts.get(event.sessionID)
-  if (!queued) {
-    setBoundedMap(ctx.tracing.activePrompts, event.sessionID, { text: prompt, startMs: active?.startMs ?? Date.now() })
-    ctx.tracing.runSpans.get(event.sessionID)?.setAttributes(sessionInputAttributes(prompt))
-  }
+  await ctx.tracing.eventQueue
+  const { activeExecutions, activePrompts, pendingPrompts, runSpans } = ctx.tracing
+  const observed = activeExecutions.has(event.sessionID) ? activePrompts : pendingPrompts
+  if (observed.has(event.sessionID)) return
+  setBoundedMap(activePrompts, event.sessionID, { text: prompt, startMs: Date.now() })
+  runSpans.get(event.sessionID)?.setAttributes(sessionInputAttributes(prompt))
 }
 
 /** Stores a bounded text-only preview of the primary model-visible request. */
