@@ -1,7 +1,10 @@
 import { trace, type Context } from "@opentelemetry/api"
+import { INPUT_MIME_TYPE, INPUT_VALUE, LLM_INPUT_MESSAGES, MimeType } from "@arizeai/openinference-semantic-conventions"
 import { MAX_PENDING, type HandlerContext, type SessionAgentType, type TracingState } from "./types.ts"
 
 const MAX_SEEN_EVENTS = 10_000
+export const MAX_CAPTURED_CONTENT_BYTES = 32 * 1024
+const CONTENT_TRUNCATION_PREFIX = "...[truncated]"
 
 const GEN_AI_PROVIDER_NAMES: Readonly<Record<string, string>> = {
   "amazon-bedrock": "aws.bedrock",
@@ -112,6 +115,28 @@ export function isMetricEnabled(name: string, ctx: { disabledMetrics: Set<string
  */
 export function isTraceEnabled(name: string, ctx: { disabledTraces: Set<string> }): boolean {
   return !ctx.disabledTraces.has(name)
+}
+
+/** Keeps the tail of captured text within a byte limit, marking omitted leading content. */
+export function truncateContentTail(text: string, maxBytes = MAX_CAPTURED_CONTENT_BYTES): string {
+  const bytes = Buffer.from(text, "utf8")
+  if (bytes.byteLength <= maxBytes) return text
+
+  const prefix = CONTENT_TRUNCATION_PREFIX
+  const tailBytes = Math.max(0, maxBytes - Buffer.byteLength(prefix, "utf8"))
+  let start = bytes.byteLength - tailBytes
+  while (start < bytes.byteLength && (bytes[start]! & 0xc0) === 0x80) start++
+  return `${prefix}${bytes.subarray(start).toString("utf8")}`
+}
+
+/** Builds OpenInference input attributes from a captured user message. */
+export function sessionInputAttributes(text: string) {
+  const value = truncateContentTail(text)
+  return {
+    [INPUT_VALUE]: value,
+    [INPUT_MIME_TYPE]: MimeType.TEXT,
+    [LLM_INPUT_MESSAGES]: JSON.stringify([{ role: "user", content: value }]),
+  }
 }
 
 /** Builds a consistent agent attribute set for OTLP logs, metrics, and spans. */

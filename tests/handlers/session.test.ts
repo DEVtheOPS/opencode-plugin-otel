@@ -63,6 +63,7 @@ describe("handlePromptEnqueued", () => {
 describe("handleExecutionStarted", () => {
   test("starts a run span and attaches the pending prompt", () => {
     const { ctx, tracer } = makeCtx()
+    ctx.captureContent = true
     handleSessionCreated(evt("session.created", { sessionID: "ses_1" }), ctx)
     ctx.tracing.pendingPrompts.set("ses_1", [{ text: "hello", startMs: 1 }])
     handleExecutionStarted(evt("session.execution.started", { sessionID: "ses_1" }, 2000), ctx)
@@ -72,6 +73,14 @@ describe("handleExecutionStarted", () => {
     expect(span.attributes["input.value"]).toBe("hello")
     expect(ctx.tracing.runSpans.has("ses_1")).toBe(true)
     expect(ctx.tracing.activePrompts.get("ses_1")!.text).toBe("hello")
+  })
+
+  test("does not attach prompt content when capture is disabled", () => {
+    const { ctx, tracer } = makeCtx()
+    handleSessionCreated(evt("session.created", { sessionID: "ses_1" }), ctx)
+    ctx.tracing.pendingPrompts.set("ses_1", [{ text: "private prompt", startMs: 1 }])
+    handleExecutionStarted(evt("session.execution.started", { sessionID: "ses_1" }), ctx)
+    expect(tracer.spans[0]!.attributes["input.value"]).toBeUndefined()
   })
 
   test("nests subagent runs under the parent run span", () => {
@@ -134,6 +143,7 @@ describe("handleExecutionStarted", () => {
 
   test("retains a prompt queued during the current execution for the next run", () => {
     const { ctx, tracer } = makeCtx()
+    ctx.captureContent = true
     handleSessionCreated(evt("session.created", { sessionID: "ses_1", projectID: "p" }), ctx)
     const prompt = (text: string) => evt("session.inbox.enqueued", {
       sessionID: "ses_1", inboxID: text,
@@ -151,6 +161,7 @@ describe("handleExecutionStarted", () => {
 
   test("applies a steering prompt to the current run, not the next run", () => {
     const { ctx, tracer } = makeCtx()
+    ctx.captureContent = true
     handleSessionCreated(evt("session.created", { sessionID: "ses_1", projectID: "p" }), ctx)
     handlePromptEnqueued(evt("session.inbox.enqueued", {
       sessionID: "ses_1", inboxID: "first", item: { type: "user", payload: { text: "first" }, delivery: "steer" },

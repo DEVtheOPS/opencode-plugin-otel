@@ -22,7 +22,7 @@ import {
 import { handleStepEnded, handleStepFailed, handleStepStarted, handleTextEnded } from "./handlers/step.ts"
 import { handleToolCalled, handleToolFailed, handleToolInputStarted, handleToolProgress, handleToolSuccess } from "./handlers/tool.ts"
 import { handlePermissionAsked, handlePermissionReplied } from "./handlers/permission.ts"
-import { captureModelContext, handleModelRequest } from "./handlers/chat-headers.ts"
+import { captureModelContext, captureSessionInput, handleModelRequest } from "./handlers/chat-headers.ts"
 
 const PLUGIN_VERSION: string = (pkg as { version?: string }).version ?? "unknown"
 const EXIT_HOOK_KEY = "__opencode_plugin_otel_exit_hook__"
@@ -104,6 +104,7 @@ export async function setup(ctx: OpenCodeContext): Promise<() => Promise<void>> 
     disabledMetrics: config.disabledMetrics,
     disabledTraces: config.disabledTraces,
     combineReasoningTokens: config.combineReasoningTokens,
+    captureContent: config.captureContent,
     tracer: shared.tracer,
     tracePrefix: config.metricPrefix,
     rootContext: remoteContext ? () => remoteContext : () => ROOT_CONTEXT,
@@ -124,9 +125,11 @@ export async function setup(ctx: OpenCodeContext): Promise<() => Promise<void>> 
     async (id) => ctx.session.get({ sessionID: id }),
   )
 
-  if (config.captureModelContext) {
+  if (config.captureModelContext || config.captureContent) {
     await ctx.session.hook("context", async (event) => {
-      captureModelContext(event, await scoped(event.sessionID))
+      const eventCtx = await scoped(event.sessionID)
+      if (config.captureModelContext) captureModelContext(event, eventCtx)
+      if (config.captureContent) captureSessionInput(event, eventCtx)
     })
   }
 

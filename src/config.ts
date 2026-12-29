@@ -14,6 +14,7 @@ export type PluginConfig = {
   enabled: boolean
   logsEnabled: boolean
   capturePromptInLogs: boolean
+  captureContent: boolean
   captureModelContext: boolean
   combineReasoningTokens: boolean
   logLevel: string | undefined
@@ -61,6 +62,7 @@ export type OtelPluginOptions = {
   enabled?: boolean
   logsEnabled?: boolean
   capturePromptInLogs?: boolean
+  captureContent?: boolean
   captureModelContext?: boolean
   combineReasoningTokens?: boolean
   logLevel?: string
@@ -200,6 +202,7 @@ export function loadConfig(options: OtelPluginOptions = {}): PluginConfig {
     enabled: pickBoolean(resolvedOptions.enabled) ?? hasNonEmptyEnv("OPENCODE_ENABLE_TELEMETRY"),
     logsEnabled: pickBoolean(resolvedOptions.logsEnabled) ?? !hasNonEmptyEnv("OPENCODE_DISABLE_LOGS"),
     capturePromptInLogs: pickBoolean(resolvedOptions.capturePromptInLogs) ?? hasNonEmptyEnv("OPENCODE_CAPTURE_PROMPT_IN_LOGS"),
+    captureContent: pickBoolean(resolvedOptions.captureContent) ?? hasNonEmptyEnv("OPENCODE_CAPTURE_CONTENT"),
     captureModelContext: pickBoolean(resolvedOptions.captureModelContext) ?? hasNonEmptyEnv("OPENCODE_CAPTURE_MODEL_CONTEXT"),
     combineReasoningTokens: pickBoolean(resolvedOptions.combineReasoningTokens) ?? hasNonEmptyEnv("OPENCODE_COMBINE_REASONING_TOKENS"),
     logLevel: pickString(resolvedOptions.logLevel),

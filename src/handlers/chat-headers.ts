@@ -2,7 +2,7 @@ import { SpanKind, type Span } from "@opentelemetry/api"
 import { AGENT_NAME, INPUT_MIME_TYPE, INPUT_VALUE, LLM_INPUT_MESSAGES, LLM_MODEL_NAME, LLM_PROVIDER, MimeType, OpenInferenceSpanKind, SemanticConventions, SESSION_ID } from "@arizeai/openinference-semantic-conventions"
 import type { HandlerContext } from "../types.ts"
 import { injectTraceContext } from "../trace-context.ts"
-import { genAiProviderName, isTraceEnabled, resolveRunContext, setBoundedMap } from "../util.ts"
+import { genAiProviderName, isTraceEnabled, resolveRunContext, sessionInputAttributes, setBoundedMap, truncateContentTail } from "../util.ts"
 
 /** The `session.hook("model.request", ...)` event shape consumed by this handler. */
 export type ModelRequestEvent = {
@@ -28,6 +28,30 @@ function textParts(parts: readonly unknown[]): string {
     .map((part) => part.text)
     .join("\n")
     .slice(0, 1_000)
+}
+
+function userMessageText(parts: readonly unknown[]): string {
+  return parts
+    .filter((part): part is { type: "text"; text: string } =>
+      typeof part === "object" && part !== null && "type" in part && part.type === "text" && "text" in part && typeof part.text === "string")
+    .map((part) => part.text)
+    .join("\n")
+}
+
+/** Recovers the current user message from model context when no inbox prompt was observed. */
+export function captureSessionInput(event: ModelVisibleContextEvent, ctx: HandlerContext): void {
+  if (!ctx.captureContent) return
+  const latestUser = event.messages.findLast((message) => message.role === "user")
+  if (!latestUser) return
+
+  const prompt = truncateContentTail(userMessageText(latestUser.content))
+  if (!prompt) return
+  const queued = ctx.tracing.pendingPrompts.get(event.sessionID)?.[0]
+  const active = ctx.tracing.activePrompts.get(event.sessionID)
+  if (!queued) {
+    setBoundedMap(ctx.tracing.activePrompts, event.sessionID, { text: prompt, startMs: active?.startMs ?? Date.now() })
+    ctx.tracing.runSpans.get(event.sessionID)?.setAttributes(sessionInputAttributes(prompt))
+  }
 }
 
 /** Stores a bounded text-only preview of the primary model-visible request. */
