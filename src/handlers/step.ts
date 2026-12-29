@@ -35,6 +35,7 @@ import {
   markSeen,
   resolveRunContext,
   setBoundedMap,
+  truncateContentTail,
   type TokenInfo,
 } from "../util.ts"
 
@@ -142,8 +143,20 @@ export function handleStepStarted(e: EventOf<"session.step.started">, ctx: Handl
 export function handleTextEnded(e: EventOf<"session.text.ended">, ctx: HandlerContext) {
   const { assistantMessageID, ordinal, text } = e.data
   const output = ctx.tracing.stepOutputs.get(assistantMessageID) ?? new Map<number, string>()
-  if (output.size < 32 || output.has(ordinal)) output.set(ordinal, text.slice(0, 64_000))
+  if (output.has(ordinal) || output.size < 32) output.set(ordinal, truncateContentTail(text, 64 * 1024))
+  else {
+    const first = Math.min(...output.keys())
+    if (ordinal > first) {
+      output.delete(first)
+      output.set(ordinal, truncateContentTail(text, 64 * 1024))
+    }
+  }
   setBoundedMap(ctx.tracing.stepOutputs, assistantMessageID, output)
+  const meta = ctx.tracing.stepMeta.get(assistantMessageID)
+  const captured = outputText(assistantMessageID, ctx)
+  if (meta && captured !== undefined && ctx.captureContent) {
+    setBoundedMap(ctx.tracing.runOutputs, meta.sessionID, truncateContentTail(captured))
+  }
 }
 
 function countMessage(messageID: string, sessionID: string, modelID: string, providerID: string, agent: string, ctx: HandlerContext): boolean {
@@ -161,7 +174,7 @@ function countMessage(messageID: string, sessionID: string, modelID: string, pro
 function outputText(messageID: string, ctx: HandlerContext): string | undefined {
   const output = ctx.tracing.stepOutputs.get(messageID)
   if (!output) return undefined
-  return [...output].sort(([a], [b]) => a - b).map(([, text]) => text).join("\n").slice(0, 64_000)
+  return truncateContentTail([...output].sort(([a], [b]) => a - b).map(([, text]) => text).join("\n"), 64 * 1024)
 }
 
 /** Records token/cost/cache metrics for a completed step and emits an `api_request` log. */
@@ -180,8 +193,11 @@ export function handleStepEnded(e: EventOf<"session.step.ended">, ctx: HandlerCo
   accumulateTotals(d.sessionID, allTokens(d.tokens), d.cost, firstStep, ctx)
 
   const span = ctx.tracing.stepSpans.get(d.assistantMessageID)
+  const output = outputText(d.assistantMessageID, ctx)
+  if (output !== undefined && ctx.captureContent) {
+    setBoundedMap(ctx.tracing.runOutputs, d.sessionID, truncateContentTail(output))
+  }
   if (span) {
-    const output = outputText(d.assistantMessageID, ctx)
     span.setAttributes({
       [AGENT_NAME]: agent,
       "agent.type": agentType,
@@ -248,8 +264,11 @@ export function handleStepFailed(e: EventOf<"session.step.failed">, ctx: Handler
   accumulateTotals(d.sessionID, allTokens(d.tokens), d.cost ?? 0, firstStep, ctx)
 
   const span = ctx.tracing.stepSpans.get(d.assistantMessageID)
+  const output = outputText(d.assistantMessageID, ctx)
+  if (output !== undefined && ctx.captureContent) {
+    setBoundedMap(ctx.tracing.runOutputs, d.sessionID, truncateContentTail(output))
+  }
   if (span) {
-    const output = outputText(d.assistantMessageID, ctx)
     span.setAttributes({
       [AGENT_NAME]: agent,
       "agent.type": agentType,

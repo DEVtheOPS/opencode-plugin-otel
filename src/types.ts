@@ -167,6 +167,7 @@ export type TracingState = {
   stepOutputs: Map<string, Map<number, string>>
   pendingPrompts: Map<string, PendingPrompt[]>
   activePrompts: Map<string, PendingPrompt>
+  runOutputs: Map<string, string>
   activeExecutions: Set<string>
   pendingPermissions: Map<string, PendingPermission>
   activeLlm: Map<string, LlmRequestContext>
@@ -183,6 +184,7 @@ export type HandlerContext = {
   disabledMetrics: Set<string>
   disabledTraces: Set<string>
   combineReasoningTokens: boolean
+  captureContent: boolean
   tracer: Tracer
   tracePrefix: string
   rootContext: () => Context

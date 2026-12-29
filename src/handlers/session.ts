@@ -2,11 +2,11 @@ import { SeverityNumber } from "@opentelemetry/api-logs"
 import { SpanStatusCode } from "@opentelemetry/api"
 import {
   AGENT_NAME,
-  INPUT_MIME_TYPE,
-  INPUT_VALUE,
-  LLM_INPUT_MESSAGES,
   MimeType,
   OpenInferenceSpanKind,
+  LLM_OUTPUT_MESSAGES,
+  OUTPUT_MIME_TYPE,
+  OUTPUT_VALUE,
   SemanticConventions,
   SESSION_ID,
 } from "@arizeai/openinference-semantic-conventions"
@@ -20,6 +20,7 @@ import {
   modelRef,
   resolveSubagentTraceContext,
   setBoundedMap,
+  sessionInputAttributes,
   totalTokens,
 } from "../util.ts"
 
@@ -191,7 +192,7 @@ export function handleExecutionStarted(e: EventOf<"session.execution.started">, 
   const parentCtx = isSubagent && totals?.parentID
     ? resolveSubagentTraceContext(sessionID, totals.parentID, totals.agent, ctx)
     : ctx.rootContext()
-  const promptText = pendingPrompt?.text ?? ""
+  const promptText = pendingPrompt?.text ?? ctx.tracing.activePrompts.get(sessionID)?.text ?? ""
 
   const span = ctx.tracer.startSpan(
     `${ctx.tracePrefix}session`,
@@ -203,13 +204,7 @@ export function handleExecutionStarted(e: EventOf<"session.execution.started">, 
         [AGENT_NAME]: totals?.agent ?? "unknown",
         "agent.type": totals?.agentType ?? "primary",
         "session.is_subagent": isSubagent,
-        ...(promptText
-          ? {
-              [INPUT_VALUE]: promptText,
-              [INPUT_MIME_TYPE]: MimeType.TEXT,
-              [LLM_INPUT_MESSAGES]: JSON.stringify([{ role: "user", content: promptText }]),
-            }
-          : {}),
+        ...(promptText && ctx.captureContent ? sessionInputAttributes(promptText) : {}),
         ...ctx.commonAttrs,
       },
     },
@@ -266,10 +261,19 @@ export function handleExecutionEnded(
     } else {
       span.setStatus({ code: SpanStatusCode.OK })
     }
+    const output = ctx.tracing.runOutputs.get(sessionID)
+    if (output !== undefined && ctx.captureContent) {
+      span.setAttributes({
+        [OUTPUT_VALUE]: output,
+        [OUTPUT_MIME_TYPE]: MimeType.TEXT,
+        [LLM_OUTPUT_MESSAGES]: JSON.stringify([{ role: "assistant", content: output }]),
+      })
+    }
     span.end(e.created)
     ctx.tracing.runSpans.delete(sessionID)
     ctx.tracing.runSpanContexts.delete(sessionID)
   }
+  ctx.tracing.runOutputs.delete(sessionID)
 
   if (outcome.type === "failed") {
     const message = errorSummary(outcome.error)
@@ -355,6 +359,7 @@ export function finalizeSession(sessionID: string, ctx: HandlerContext) {
   ctx.tracing.activeStepSpans.delete(sessionID)
   ctx.tracing.modelContexts.delete(sessionID)
   ctx.tracing.activePrompts.delete(sessionID)
+  ctx.tracing.runOutputs.delete(sessionID)
   ctx.tracing.activeExecutions.delete(sessionID)
 
   const attrs = { ...ctx.commonAttrs, "session.id": sessionID }

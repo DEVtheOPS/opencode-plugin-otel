@@ -1,7 +1,7 @@
 import { describe, test, expect } from "bun:test"
 import { SpanStatusCode } from "@opentelemetry/api"
 import { handleStepEnded, handleStepFailed, handleStepStarted, handleTextEnded } from "../../src/handlers/step.ts"
-import { handleExecutionStarted, handleSessionCreated } from "../../src/handlers/session.ts"
+import { handleExecutionEnded, handleExecutionStarted, handleSessionCreated } from "../../src/handlers/session.ts"
 import { makeCtx, evt, tokens } from "../helpers.ts"
 
 function seedSession(ctx: ReturnType<typeof makeCtx>["ctx"], sessionID = "ses_1") {
@@ -57,6 +57,19 @@ describe("handleStepEnded", () => {
     expect(llm.attributes["llm.token_count.total"]).toBe(20)
     expect(llm.attributes["output.value"]).toBe("hello\nworld")
     expect(llm.attributes["llm.output_messages"]).toBe('[{"role":"assistant","content":"hello\\nworld"}]')
+  })
+
+  test("attaches the final assistant output to the run span when content capture is enabled", () => {
+    const { ctx, tracer } = makeCtx()
+    ctx.captureContent = true
+    seedSession(ctx)
+    handleStepStarted(stepStarted(), ctx)
+    handleTextEnded(evt("session.text.ended", { sessionID: "ses_1", assistantMessageID: "msg_1", ordinal: 0, text: "final answer" }), ctx)
+    handleStepEnded(evt("session.step.ended", { sessionID: "ses_1", assistantMessageID: "msg_1", finish: "stop", cost: 0, tokens: tokens() }), ctx)
+    handleExecutionEnded(evt("session.execution.succeeded", { sessionID: "ses_1" }), ctx, { type: "succeeded" })
+    const run = tracer.spans.find((span) => span.name === "opencode.session")!
+    expect(run.attributes["output.value"]).toBe("final answer")
+    expect(run.attributes["llm.output_messages"]).toBe('[{"role":"assistant","content":"final answer"}]')
   })
 
   test("reports reasoning separately from output by default", () => {

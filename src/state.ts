@@ -128,6 +128,7 @@ export function acquireTracingState(): TracingState {
       stepOutputs: new Map(),
       pendingPrompts: new Map(),
       activePrompts: new Map(),
+      runOutputs: new Map(),
       activeExecutions: new Set(),
       pendingPermissions: new Map(),
       activeLlm: new Map(),

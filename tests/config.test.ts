@@ -75,6 +75,7 @@ describe("loadConfig", () => {
     "OPENCODE_DISABLE_METRICS",
     "OPENCODE_DISABLE_LOGS",
     "OPENCODE_CAPTURE_PROMPT_IN_LOGS",
+    "OPENCODE_CAPTURE_CONTENT",
     "OPENCODE_CAPTURE_MODEL_CONTEXT",
     "OPENCODE_COMBINE_REASONING_TOKENS",
     "OPENCODE_DISABLE_TRACES",
@@ -91,6 +92,7 @@ describe("loadConfig", () => {
     expect(cfg.enabled).toBe(false)
     expect(cfg.logsEnabled).toBe(true)
     expect(cfg.capturePromptInLogs).toBe(false)
+    expect(cfg.captureContent).toBe(false)
     expect(cfg.captureModelContext).toBe(false)
     expect(cfg.endpoint).toBe("http://localhost:4317")
     expect(cfg.protocol).toBe("grpc")
@@ -111,6 +113,14 @@ describe("loadConfig", () => {
   test("capturePromptInLogs is true when OPENCODE_CAPTURE_PROMPT_IN_LOGS is set", () => {
     process.env["OPENCODE_CAPTURE_PROMPT_IN_LOGS"] = "1"
     expect(loadConfig().capturePromptInLogs).toBe(true)
+  })
+
+  test("captureContent is opt-in and can be overridden by plugin options", () => {
+    expect(loadConfig().captureContent).toBe(false)
+    process.env["OPENCODE_CAPTURE_CONTENT"] = "1"
+    expect(loadConfig().captureContent).toBe(true)
+    expect(loadConfig({ captureContent: false }).captureContent).toBe(false)
+    expect(loadConfig({ captureContent: true }).captureContent).toBe(true)
   })
 
   test("reads custom endpoint", () => {

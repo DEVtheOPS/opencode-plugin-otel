@@ -1,6 +1,6 @@
 import { describe, test, expect } from "bun:test"
 import { MAX_PENDING } from "../src/types.ts"
-import { errorSummary, genAiProviderName, markSeen, modelRef, setBoundedMap, totalTokens } from "../src/util.ts"
+import { errorSummary, genAiProviderName, markSeen, modelRef, MAX_CAPTURED_CONTENT_BYTES, setBoundedMap, totalTokens, truncateContentTail } from "../src/util.ts"
 
 describe("errorSummary", () => {
   test("formats structured errors", () => {
@@ -38,6 +38,28 @@ describe("setBoundedMap", () => {
     setBoundedMap(map, MAX_PENDING, MAX_PENDING)
     expect(map.size).toBe(MAX_PENDING)
     expect(map.has(0)).toBe(false)
+  })
+})
+
+describe("truncateContentTail", () => {
+  test("keeps content at or below the byte cap unchanged", () => {
+    const content = "a".repeat(MAX_CAPTURED_CONTENT_BYTES)
+    expect(truncateContentTail(content)).toBe(content)
+  })
+
+  test("retains the tail and adds a truncation marker within the byte cap", () => {
+    const content = "a".repeat(MAX_CAPTURED_CONTENT_BYTES + 100)
+    const result = truncateContentTail(content)
+    const marker = "...[truncated]"
+    expect(result).toBe(`${marker}${"a".repeat(MAX_CAPTURED_CONTENT_BYTES - Buffer.byteLength(marker))}`)
+    expect(Buffer.byteLength(result)).toBe(MAX_CAPTURED_CONTENT_BYTES)
+  })
+
+  test("does not split UTF-8 characters at the truncation boundary", () => {
+    const result = truncateContentTail("🙂".repeat(20), 32)
+    expect(result.startsWith("...[truncated]")).toBe(true)
+    expect(result.includes("\uFFFD")).toBe(false)
+    expect(Buffer.byteLength(result)).toBeLessThanOrEqual(32)
   })
 })
 
